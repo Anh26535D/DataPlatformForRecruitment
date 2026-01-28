@@ -1,0 +1,21 @@
+# Data & Logs
+data/
+logs/
+plugins/
+tmp/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.env
+venv/
+.venv/
+
+# IDEs
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
