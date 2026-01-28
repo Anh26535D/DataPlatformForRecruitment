@@ -1,0 +1,5 @@
+pandas
+s3fs
+minio
+boto3
+psycopg2-binary
