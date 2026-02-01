@@ -80,3 +80,30 @@ docker exec airflow-postgres psql -U airflow -d airflow -c "SELECT count(*) FROM
     1.  Manage `docker-compose.yml` services.
     2.  Ensure Airflow, Kafka, and Database health.
     3.  Assist others with container issues.
+
+### 3. Integration Checklist (How to connect your script)
+After writing your script, you must integrate it into the pipeline to ensure it runs automatically.
+
+#### 📦 A. Managing Dependencies
+If your script requires new Python libraries (e.g., `beautifulsoup4`, `selenium`):
+1.  Open `docker-compose.yml`.
+2.  Find the `x-airflow-common` block.
+3.  Add the library to `_PIP_ADDITIONAL_REQUIREMENTS`:
+    ```yaml
+    _PIP_ADDITIONAL_REQUIREMENTS: ${_PIP_ADDITIONAL_REQUIREMENTS:- pandas ... beautifulsoup4}
+    ```
+4.  Restart the containers: `docker-compose up -d --build`.
+
+#### 🔗 B. Hooking into Airflow
+Your script is just a file until Airflow knows about it.
+1.  For **Crawlers**: Modify `dags/producer_job.py`.
+    *   Import your function: `from scripts.crawler.itviec_crawler import main as run_crawler`
+    *   Update the `PythonOperator` to call `run_crawler` instead of the mock generator.
+2.  For **Processing**: Modify `dags/etl_job.py`.
+    *   Import your function: `from scripts.processing.cleaning import clean_data`
+    *   Update the task flow to use your cleaning logic before loading to Postgres.
+
+#### 🛠 C. Testing Integration
+1.  Wait for Airflow to refresh the DAGs (or restart scheduler: `docker restart airflow-scheduler`).
+2.  Trigger the specific DAG manually in the UI.
+3.  Check the logs in Airflow UI -> "Graph" -> Click Task -> "Logs".
