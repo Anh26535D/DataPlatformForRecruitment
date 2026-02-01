@@ -19,95 +19,123 @@ This document outlines the systematic implementation plan for the data platform 
 
 ---
 
-## 3. Implementation Phases & Task Checklist
+## 3. Implementation Roadmap (Daily Breakdown)
 
-### Phase 1: Infrastructure Initialization (Priority 0)
-**Objective:** Stable environment where all containers (MinIO, Postgres, Airflow, Spark) are running and connected.
-**Owner:** Member A
+This schedule assumes a 4-week sprint (20 working days).
 
-- [ ] **Repository Setup**
-    - [ ] Initialize Git repository.
-    - [ ] Create project folder structure (`dags/`, `scripts/`, `config/`, `docker-compose.yml`).
-- [ ] **Docker Environment**
-    - [ ] Define `docker-compose.yml` with networks and volumes.
-    - [ ] Service: MinIO (S3 compatible storage).
-    - [ ] Service: PostgreSQL (Data Warehouse).
-    - [ ] Service: Apache Airflow (Scheduler & Webserver).
-    - [ ] Service: Spark (Master & Worker).
-    - [ ] Service: Jupyter/Zeppelin (Optional, for easy prototyping).
-- [ ] **Connectivity Testing**
-    - [ ] Verify Airflow can connect to PostgreSQL.
-    - [ ] Verify Spark can read/write to MinIO (configure S3a connector).
+### Week 1: Infrastructure & Foundation (Days 1-5)
+**Goal:** Establish a stable environment and define data structures.
 
-### Phase 2: Data Ingestion (Priority 1)
-**Objective:** Acquire raw data and store it in the Data Lake (Bronze Layer).
-**Owner:** Member B
+- **Day 1: Project Initialization** (Owner: A)
+    - [x] Initialize Git repository & branch strategy.
+    - [x] Create folder structure: `dags/`, `scripts/`, `config/`, `docker/`.
+    - [x] Define `docker-compose.yml` base (Network, Volumes).
 
-- [ ] **Crawler Development**
-    - [ ] Analyze HTML structure of target sites (ITViec, TopDev).
-    - [ ] Develop Python script using Playwright to extract Job Title, Salary, Company, Skills.
-    - [ ] Implement error handling and retry logic for crawler.
-- [ ] **Data Pipeline Entry**
-    - [ ] Setup Kafka (if using for real-time) or direct batch write.
-    - [ ] Create Mock Data Generator (for testing pipeline volume without relying on live web).
-- [ ] **Raw Storage (Bronze)**
-    - [ ] Write script to save crawled data as JSON/Parquet to MinIO `raw` bucket.
-    - [ ] Partition strategy: `/year/month/day/source/`.
+- **Day 2: Core Infrastructure Setup** (Owner: A)
+    - [x] Service: MinIO (S3 Storage) - Configure buckets `raw`, `silver`.
+    - [x] Service: PostgreSQL (Data Warehouse) - Init user/pass.
+    - [ ] Service: Jupyter/Zeppelin (for prototyping).
 
-### Phase 3: Data Processing & Modeling (Priority 2)
-**Objective:** Clean, transform, and load data into the Data Warehouse (Silver/Gold Layer).
-**Owner:** Member C (with support from D for Schema)
+- **Day 3: Processing & Orchestration Infrastructure** (Owner: A)
+    - [x] Service: Apache Airflow (Webserver, Scheduler, Worker).
+    - [ ] Service: Spark (Master, Worker) - Verify Scala/Python versions.
+    - [x] Service: Kafka & Zookeeper (if using streaming).
 
-- [ ] **Schema Design** (Collaboration with Member D)
-    - [ ] Define Star Schema: `Fact_Jobs`, `Dim_Skills`, `Dim_Company`, `Dim_Time`.
-    - [ ] Create creation scripts (`init.sql`) for PostgreSQL.
-- [ ] **ETL Jobs (Python)**
-    - [ ] **Job 1 (Cleaning):** Normalize Salary (parse text to numbers), Standardize Locations.
-    - [ ] **Job 2 (Extraction):** NLP/Regex to extract Skills from job descriptions.
-    - [ ] **Job 3 (Load):** Write processed data to MinIO `silver` bucket (Parquet).
-    - [ ] **Job 4 (Warehouse):** Load cleaned data into PostgreSQL tables.
-- [ ] **Data Quality**
-    - [ ] Implement checks (e.g., null checks, duplicate removal).
+- **Day 4: Connectivity & Configuration** (Owner: A)
+    - [ ] Configure `fs.s3a` implementations for Spark -> MinIO.
+    - [x] Verify Airflow connection to PostgreSQL.
+    - [x] Verify Spark connection to MinIO.
 
-### Phase 4: Orchestration & Automation (Priority 3)
-**Objective:** Automate the entire pipeline to run daily without manual intervention.
-**Owner:** Member A
-
-- [ ] **Airflow DAGs**
-    - [ ] Create `recruitment_etl_daily` DAG.
-    - [ ] Define task dependencies: Crawler -> Spark Cleaning -> DW Load.
-    - [ ] Configure Sensors (wait for file presence) or trigger logic.
-- [ ] **Error Handling**
-    - [ ] Configure retries and alerts (email/Slack) on failure.
-
-### Phase 5: Visualization & Analytics (Priority 4)
-**Objective:** Derive insights and present them to end-users.
-**Owner:** Member D
-
-- [ ] **BI Setup**
-    - [ ] Connect Apache Superset to PostgreSQL.
-    - [ ] Connect Apache Superset to Trino (for Data Lake queries).
-- [ ] **Dashboard Creation**
-    - [ ] Design charts: Top Skills by Salary, Job Market Trends, Company remote work ratio.
-    - [ ] Create interactive filters (City, Level, Skill).
-- [ ] **Advanced Analytics (Hard Mode)**
-    - [ ] Setup Trino (PrestoSQL) to query directly from MinIO Parquet files.
-    - [ ] Perform federated queries (Join Postgres data with MinIO historical archives).
-
-### Phase 6: Monitoring & Optimization (Priority 5)
-**Objective:** Ensure system health and performance.
-**Owner:** Member A & All
-
-- [ ] **System Monitoring**
-    - [ ] Configure Prometheus to scrape metrics from Airflow and Docker containers.
-    - [ ] Build Grafana Dashboard (CPU/RAM usage, Task durations, Success rates).
-- [ ] **Optimization**
-    - [ ] Review Spark job performance (tuning executors/memory).
-    - [ ] Refactor Crawler for speed/stealth.
+- **Day 5: Schema Design** (Owner: C & D)
+    - [ ] Finalize Star Schema: `Fact_Jobs`, `Dim_Skills`, `Dim_Company`, `Dim_Time`, `Dim_Location`.
+    - [ ] Write and commit `init_warehouse.sql`.
+    - [ ] Create corresponding table definitions in PostgreSQL.
 
 ---
 
-## 4. Next Actions (Immediate)
-1.  **Member A:** Create the `docker-compose.yml` file (Priority 0).
-2.  **Member C & D:** Meeting to finalize Database Schema.
-3.  **Member B:** Verify `playwright` installation and test simple crawl.
+### Week 2: Data Ingestion "Bronze Layer" (Days 6-10)
+**Goal:** Automate data acquisition and raw storage.
+
+- **Day 6: Crawler Prototyping** (Owner: B)
+    - [ ] Analyze DOM structure of ITViec and TopDev.
+    - [ ] Write experimental Playwright script to fetch HTML content.
+
+- **Day 7: Crawler Development** (Owner: B)
+    - [ ] Implement robust extraction: Job Title, Salary, Company, Skills, Date.
+    - [ ] Handle pagination and dynamic content loading.
+    - [ ] Implement "Stealth" mode (User-Agents, Sleep intervals).
+
+- **Day 8: Bronze Layer Pipeline** (Owner: B)
+    - [ ] Develop Producer script (Push crawled data to Kafka/Buffer).
+    - [ ] Develop Consumer/Writer script (Write JSON/Parquet to MinIO `raw` bucket).
+    - [ ] Partitioning logic: `s3://raw/source=itviec/year=2024/month=...`.
+
+- **Day 9: Mock Data & Scaling** (Owner: B)
+    - [x] Create Mock Data Generator (10k+ records) to test pipeline throughput.
+    - [ ] Verify data persistence in MinIO (Bronze Layer).
+
+- **Day 10: Ingestion Testing & Refinement** (Owner: B & A)
+    - [ ] Run full ingestion end-to-end.
+    - [ ] Handle edge cases (missing fields, network timeouts).
+    - [ ] Review resource usage per container.
+
+---
+
+### Week 3: Data Processing "Silver/Gold Layer" (Days 11-15)
+**Goal:** Clean, Enrich, and Warehouse the data.
+
+- **Day 11: Spark Job - Cleaning** (Owner: C)
+    - [ ] Setup PySpark Job to read `raw` Parquet.
+    - [ ] Implement cleaning logic: Salary Parsing (Text to Int), Location Standardization.
+
+- **Day 12: Spark Job - Extraction & Transformation** (Owner: C)
+    - [ ] Implement NLP/Regex extraction for Skills (e.g., extract "React" from "ReactJS experience").
+    - [ ] Deduplication logic (Identical Job ID/Title+Company).
+    - [ ] Write result to MinIO `silver` bucket.
+
+- **Day 13: Spark Job - Warehouse Loading** (Owner: C)
+    - [ ] Develop logic to read `silver` data and Upsert into PostgreSQL (`Fact_Jobs`, `Dims`).
+    - [ ] Handle Foreign Key integrity (Create Service for Dims if missing).
+
+- **Day 14: Data Quality Framework** (Owner: A & C)
+    - [ ] Implement checks: Null constraints, Allowable values for Salaries.
+    - [ ] Set up "Dead Letter Queue" or Error Table for bad data.
+
+- **Day 15: Pipeline Integration Test** (Owner: All)
+    - [ ] Run: Crawler -> MinIO Raw -> Spark Processing -> Postgres.
+    - [ ] Verify data accuracy in PostgreSQL.
+
+---
+
+### Week 4: Analytics, Orchestration & Monitoring (Days 16-20)
+**Goal:** Schedule, Visualize, and Monitor.
+
+- **Day 16: Airflow Orchestration** (Owner: A)
+    - [ ] Develop `recruitment_etl_daily` DAG.
+    - [ ] Define dependencies: Ingestion >> Processing >> Warehousing.
+    - [ ] Configure Sensors/Timeouts.
+
+- **Day 17: Visualization Setup** (Owner: D)
+    - [ ] Connect Apache Superset to PostgreSQL Data Warehouse.
+    - [ ] Define semantic layer (Datasets, Computed Columns).
+
+- **Day 18: Dashboard Building** (Owner: D)
+    - [ ] Build Charts: Average Salary by Skill, Remote Work Trends, Jobs by City.
+    - [ ] Assemble "Recruitment Market Intelligence" Dashboard.
+
+- **Day 19: Advanced Query & Monitoring** (Owner: D & A)
+    - [ ] (Optional) Configure Trino for federated queries (MinIO + Postgres).
+    - [ ] Setup Prometheus scraping for Airflow/Spark.
+    - [ ] Create Grafana Health Dashboard.
+
+- **Day 20: Final Polish & Demo** (Owner: All)
+    - [ ] Documentation (README, Architecture Diagram).
+    - [ ] Final generic bug fixes.
+    - [ ] Recording Demo Video.
+
+---
+
+## 4. Next Actions (Immediate: Day 1)
+1.  **Member A:** Initialize Git and create the `docker-compose.yml` for Core Infrastructure.
+2.  **Member C & D:** Schedule a schema brainstorming session.
+3.  **Member B:** Install Playwright and perform a test fetch.
