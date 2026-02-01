@@ -17,26 +17,66 @@ This project implements a Lambda/Kappa architecture to analyze IT recruitment ma
    - **MinIO Console**: [http://localhost:9001](http://localhost:9001) (User/Pass: `minioadmin`/`minioadmin`)
 
 ## Verifying the Setup (End-to-End Test)
-A built-in smoke test DAG `end_to_end_data_pipeline` is included to verify the full flow: **Producer (Mock) -> Kafka -> MinIO -> Postgres**.
+The pipeline is split into three DAGs to demonstrate Single Responsibility:
+1.  **`producer_job`**: Generates mock data and pushes to Kafka (`recruitment_data` topic).
+2.  **`ingestion_job`**: Consumes from Kafka and dumps to MinIO (`bronze-layer` bucket).
+3.  **`etl_job`**: Loads the latest file from MinIO into PostgreSQL (`random_recruitment_data` table).
 
-1.  **Open Airflow UI**: [http://localhost:8081](http://localhost:8081)
-2.  **Enable the DAG**: Toggle the switch for `end_to_end_data_pipeline` to **ON** (blue).
-3.  **Trigger Run**: Click the "Play" button (Trigger DAG) on the right side.
-4.  **Verify Results**:
-    *   **Airflow**: All tasks (`generate_produce_data`, `consume_kafka_to_minio`, `load_minio_to_postgres`) should turn dark green (Success).
-    *   **MinIO**: A new CSV file (e.g., `recruitment_data_...csv`) should appear in the `bronze-layer` bucket.
-    *   **Postgres**: The table `random_recruitment_data` will be populated. You can verify by running:
-        ```bash
-        docker exec airflow-postgres psql -U airflow -d airflow -c "SELECT count(*) FROM random_recruitment_data"
-        ```
+**To Run:**
+1.  Enable and Trigger `producer_job`. Wait for success.
+2.  Enable and Trigger `ingestion_job`. Wait for success.
+3.  Enable and Trigger `etl_job`. Wait for success.
+
+**Verify:**
+```bash
+# Check rows in Postgres
+docker exec airflow-postgres psql -U airflow -d airflow -c "SELECT count(*) FROM random_recruitment_data"
+```
 
 ## Structure
-- `dags/`: Airflow directed acyclic graphs.
-- `scripts/`: Python scripts for crawling and processing.
-- `data/`: Local mapping for MinIO and Postgres storage (Git ignored).
+- `dags/`: Airflow DAGs (Workflow definitions).
+- `scripts/`: Python scripts (Business logic, Crawlers).
+  - `crawler/`: Playwright scripts for extracting data.
+  - `processing/`: Data transformation logic.
+- `data/`: Local storage mapping (Git ignored).
 - `config/`: Configuration files.
 
-## Development Workflow
-1. Write crawler scripts in `scripts/crawler/`.
-2. Write processing scripts in `scripts/processing/` (or `spark/` if needed later).
-3. Create Airflow DAGs in `dags/` to orchestrate them.
+## Development Workflow & Guidelines
+
+### 1. General Contribution Flow
+1.  **Pull Changes**: Always `git pull origin main` before starting.
+2.  **Create Branch**: Use `feature/your-feature-name` or `fix/issue-name`.
+3.  **Develop**: Write code in the appropriate directories (see below).
+4.  **Test**: Verified your changes locally using the `docker-compose` environment.
+5.  **Commit**: Use conventional commits (e.g., `feat: add itviec crawler`, `fix: kafka connection`).
+
+### 2. Role-Based Instructions
+
+#### 👨‍💻 Member B: Data Ingestion (Crawlers)
+*   **Where to work:** `scripts/crawler/`
+*   **Task**:
+    1.  Create a Playwright script (e.g., `itviec_crawler.py`).
+    2.  Ensure it outputs data (JSON/List) or pushes directly to Kafka.
+    3.  **Do not** hardcode credentials. Use environment variables if needed.
+    4.  *Testing*: Run `python scripts/crawler/your_script.py` inside the container or locally to verify output.
+
+#### 👷 Member C: Data Warehouse & Processing
+*   **Where to work:** `scripts/processing/` and `dags/`
+*   **Task**:
+    1.  Write transformation logic (cleaning, deduping) in `scripts/processing/`.
+    2.  Create/Update DAGs in `dags/` to orchestrate `MinIO -> Spark/Pandas -> Postgres`.
+    3.  Define table schemas in Postgres (can use `init_warehouse.sql` or SQLAlchemy models).
+
+#### 🕵️ Member D: BI & Analytics
+*   **Where to work:** `scripts/analytics/` (optional) and BI Tools
+*   **Task**:
+    1.  Connect Superset to the Postgres Data Warehouse.
+    2.  Create Views/Materialized Views in Postgres for faster querying.
+    3.  Define Dashboards in Superset.
+
+#### 🔧 Member A: Platform & DevOps
+*   **Where to work:** Root level files, `docker-compose.yml`, `config/`
+*   **Task**:
+    1.  Manage `docker-compose.yml` services.
+    2.  Ensure Airflow, Kafka, and Database health.
+    3.  Assist others with container issues.
