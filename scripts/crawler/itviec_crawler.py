@@ -11,6 +11,10 @@ import html
 import requests
 import os
 import undetected_chromedriver as uc
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
 from kafka import KafkaProducer
 
 # Hướng dẫn để bắt đầu chạy chương trình
@@ -20,17 +24,29 @@ from kafka import KafkaProducer
 
 # --- Cấu hình hệ thống ---
 # --- CẤU HÌNH KAFKA ---
-# Nếu chạy code này từ MÁY THẬT (Windows/Mac) kết nối vào Docker: dùng 'localhost:29092'
-# Nếu chạy code này từ bên TRONG Docker container: dùng 'kafka:9092'
-KAFKA_BOOTSTRAP_SERVERS = ['localhost:29092'] 
+# --- CẤU HÌNH KAFKA ---
+# Detect if running in Docker container (common convention or check env)
+IS_DOCKER = os.environ.get('AM_I_IN_A_DOCKER_CONTAINER', False) or os.path.exists('/.dockerenv')
+# Manual override via env var
+KAFKA_BOOTSTRAP_SERVERS = [os.environ.get('KAFKA_BOOTSTRAP_SERVERS', 'kafka:9092' if IS_DOCKER else 'localhost:29092')]
 KAFKA_TOPIC = 'recruitment_data'
+
+# Detect Pipeline/Automated Mode
+IS_AUTOMATED = os.environ.get('CRAWLER_AUTOMATED', 'false').lower() == 'true'
 
 
 class ITViecCrawlerSystem:
     def __init__(self):
         print("[SYSTEM] Khởi tạo Chrome...")
         options = uc.ChromeOptions()
+        if IS_AUTOMATED:
+            print("[SYSTEM] Running in AUTOMATED mode (Headless)")
+            options.add_argument('--headless')
         # options.add_argument('--headless') # Tuyệt đối KHÔNG bật headless khi cần login thủ công
+        
+        if IS_AUTOMATED and not os.environ.get('SELENIUM_REMOTE_URL'):
+            print("[SYSTEM] Running in AUTOMATED mode (Headless)")
+            options.add_argument('--headless')
         
         # --- SỬA ĐỔI Ở ĐÂY ---
         # 1. Lấy đường dẫn tuyệt đối của thư mục chứa file code này
@@ -48,7 +64,45 @@ class ITViecCrawlerSystem:
 
         options.add_argument(f"--user-data-dir={profile_path}")
         
-        self.driver = uc.Chrome(options=options, use_subprocess=True)
+        # --- REMOTE DRIVER (DOCKER) vs LOCAL DRIVER ---
+        self.selenium_remote_url = os.environ.get('SELENIUM_REMOTE_URL')
+
+        if self.selenium_remote_url:
+            print(f"[SYSTEM] Detected Remote WebDriver URL: {self.selenium_remote_url}")
+            print(f"[SYSTEM] Initializing Remote Chrome...")
+            
+            chrome_options = webdriver.ChromeOptions()
+            chrome_options.add_argument('--no-sandbox')
+            chrome_options.add_argument('--disable-dev-shm-usage')
+            # Add anti-detection args even for standard selenium
+            chrome_options.add_argument("--disable-blink-features=AutomationControlled")
+            chrome_options.add_argument("user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+
+            self.driver = webdriver.Remote(
+                command_executor=self.selenium_remote_url,
+                options=chrome_options
+            )
+        else:
+            # --- LOCAL UNDETECTED DRIVER ---
+            print("[SYSTEM] Initializing Local Undetected Chrome...")
+            
+            # 1. Lấy đường dẫn tuyệt đối của thư mục chứa file code này
+            current_script_dir = os.path.dirname(os.path.abspath(__file__))
+            
+            # 2. Tạo đường dẫn đến profile nằm cùng cấp với file code
+            profile_path = os.path.join(current_script_dir, "itviec_user_profile")
+            
+            # 3. Tạo folder nếu chưa có
+            if not os.path.exists(profile_path): 
+                os.makedirs(profile_path)
+                print(f"[SYSTEM] Đã tạo profile tại: {profile_path}")
+            else:
+                print(f"[SYSTEM] Sử dụng profile đã có tại: {profile_path}")
+
+            options.add_argument(f"--user-data-dir={profile_path}")
+            
+            self.driver = uc.Chrome(options=options, use_subprocess=True)
+        
         self.wait = WebDriverWait(self.driver, 20)
 
     def close(self):
@@ -67,6 +121,11 @@ class ITViecCrawlerSystem:
         print("   3. Sau khi thấy trang chủ/Dashboard hiện ra, hãy quay lại đây.")
         print("#"*60 + "\n")
         
+        if IS_AUTOMATED:
+            print("[LOGIN STEP] Skipping manual login wait (Automated Mode)")
+            time.sleep(5) # Wait a bit for page load
+            return
+
         # ĐÂY LÀ CHỐT CHẶN: Code sẽ dừng ở dòng này mãi mãi cho đến khi bạn nhấn Enter
         input(">>> ĐÃ ĐĂNG NHẬP XONG? NHẤN [ENTER] ĐỂ BẮT ĐẦU QUÉT... <<<")
         

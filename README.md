@@ -107,3 +107,77 @@ Your script is just a file until Airflow knows about it.
 1.  Wait for Airflow to refresh the DAGs (or restart scheduler: `docker restart airflow-scheduler`).
 2.  Trigger the specific DAG manually in the UI.
 3.  Check the logs in Airflow UI -> "Graph" -> Click Task -> "Logs".
+
+## 🕷️ Crawler & Data Pipeline Operation Guide
+
+### 🚀 1. System Access Points
+
+| Service | Function | URL / Access | Credentials |
+| :--- | :--- | :--- | :--- |
+| **Airflow** | Orchestrator | [http://localhost:8081](http://localhost:8081) | `airflow` / `airflow` |
+| **Kafka UI** | Message Inspector | [http://localhost:8085](http://localhost:8085) | *(No Auth)* |
+| **MinIO** | Data Lake | [http://localhost:9001](http://localhost:9001) | `minioadmin` / `minioadmin` |
+| **Chrome VNC**| Visual Debugger | [http://localhost:7900](http://localhost:7900) | `secret` (if asked) |
+
+### 🔍 2. Step-by-Step Verification
+
+#### ✅ Step 1: Trigger the Crawler
+1.  Go to **Airflow** > **DAGs**.
+2.  Unpause and Trigger **`recruitment_crawler_pipeline`**.
+3.  **Check Result**:
+    *   Task color should turn **Dark Green** (Success).
+    *   Click on the task (`crawl_itviec`) > **Logs**. Look for: `[JOB X/Y] OK -> File & Kafka Sent`.
+
+#### ✅ Step 2: Verify Kafka Messages (Real-time)
+1.  Open **Kafka UI** ([http://localhost:8085](http://localhost:8085)).
+2.  Go to **Topics** > **`recruitment_data`**.
+3.  Click **Messages** tab.
+4.  **Check Result**:
+    *   Verify new messages are arriving with `crawled_at` timestamp matching "just now".
+    *   Validate the content JSON matches the schema (job_title, salary, etc.).
+
+#### ✅ Step 3: Ingest to Data Lake (MinIO)
+1.  In Airflow, Trigger **`ingestion_job`**.
+2.  Wait for success.
+3.  Open **MinIO Console** ([http://localhost:9001](http://localhost:9001)).
+4.  Go to Bucket **`bronze-layer`**.
+5.  **Check Result**: 
+    *   A new `.csv` file should appear.
+    *   Download it and verify it contains the rows you saw in Kafka.
+
+### 🛠️ 3. Debugging Guide
+
+#### 🐞 Scenario A: Crawler fails with "Element not found" or hangs
+**Solution: Visual Debugging via VNC**
+When the `crawl_itviec` task is running, you can "watch" what the bot is doing:
+1.  Open [http://localhost:7900](http://localhost:7900).
+2.  Click **Connect**.
+3.  You will see the Chrome browser window inside the Docker container.
+4.  **Check for**: CAPTCHAs, layout changes, or page loading issues.
+
+#### 🐞 Scenario B: "Binary not found" or Selenium Error
+**Solution: Test Manually inside Container**
+1.  Open Terminal.
+2.  Enter the Scheduler container:
+    ```bash
+    docker exec -it airflow-scheduler bash
+    ```
+3.  Run the script manually:
+    ```bash
+    export CRAWLER_AUTOMATED=true
+    export SELENIUM_REMOTE_URL=http://chrome:4444/wd/hub
+    export KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+    
+    python /opt/airflow/scripts/crawler/itviec_crawler.py
+    ```
+4.  Analyze the traceback output directly.
+
+#### 🐞 Scenario C: Kafka Connection Error
+*   **Check**:
+    1.  Go to **Kafka UI**. Is the cluster status green?
+    2.  If running from **Host** (locally), valid address is `localhost:29092`.
+    3.  If running from **Docker** (Airflow), valid address is `kafka:9092`.
+
+#### 🐞 Scenario D: MinIO Empty Files
+*   **Cause**: The consumer timed out before finding any *new* messages (offset issues).
+*   **Fix**: Send new data via Crawler *then* immediately run Ingestion.

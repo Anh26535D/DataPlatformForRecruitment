@@ -11,9 +11,9 @@ from kafka import KafkaProducer
 
 # --- Cấu hình hệ thống ---
 # --- CẤU HÌNH KAFKA ---
-# Nếu chạy code này từ MÁY THẬT (Windows/Mac) kết nối vào Docker: dùng 'localhost:29092'
-# Nếu chạy code này từ bên TRONG Docker container: dùng 'kafka:9092'
-KAFKA_BOOTSTRAP_SERVERS = ['localhost:29092'] 
+# Detect if running in Docker container
+IS_DOCKER = os.environ.get('AM_I_IN_A_DOCKER_CONTAINER', False) or os.path.exists('/.dockerenv')
+KAFKA_BOOTSTRAP_SERVERS = [os.environ.get('KAFKA_BOOTSTRAP_SERVERS', 'kafka:9092' if IS_DOCKER else 'localhost:29092')] 
 KAFKA_TOPIC = 'recruitment_data'
 
 USD_TO_VND = 25900
