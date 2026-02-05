@@ -11,11 +11,20 @@ import html
 import requests
 import os
 import undetected_chromedriver as uc
+from kafka import KafkaProducer
 
 # Hướng dẫn để bắt đầu chạy chương trình
 # Trước tiên phải cài đặt Chrome, sau đó chạy chương trình
 # Chương trình sẽ mở tab sign in vào it viec, sau đó bạn đăng nhập vào tài khoản của bạn
 # Sau đó bạn nhấn Enter để bắt đầu cào dữ liệu
+
+# --- Cấu hình hệ thống ---
+# --- CẤU HÌNH KAFKA ---
+# Nếu chạy code này từ MÁY THẬT (Windows/Mac) kết nối vào Docker: dùng 'localhost:29092'
+# Nếu chạy code này từ bên TRONG Docker container: dùng 'kafka:9092'
+KAFKA_BOOTSTRAP_SERVERS = ['localhost:29092'] 
+KAFKA_TOPIC = 'recruitment_data'
+
 
 class ITViecCrawlerSystem:
     def __init__(self):
@@ -350,37 +359,80 @@ class ITViecJobProcessor:
 
 if __name__ == "__main__":
     bot = ITViecCrawlerSystem()
+    
+    # List này lưu trữ tổng hợp để ghi file backup
+    results = [] 
+    
     try:
-        # 1. BƯỚC QUAN TRỌNG: Mở trang và chờ lệnh Enter
+        # 1. BƯỚC QUAN TRỌNG: Mở trang và chờ lệnh Enter (Login thủ công nếu cần)
         bot.wait_for_user_login()
         
-        # 2. Khởi tạo worker (CHÚ Ý: Phải truyền biến 'bot' vào trong ngoặc)
-        # Lỗi cũ của bạn là: page_worker = ITViecPageProcessor() -> Thiếu bot
+        # 2. Khởi tạo worker
         page_proc = ITViecPageProcessor(bot) 
         job_proc = ITViecJobProcessor(bot)
         
-        # 3. Bắt đầu quy trình cào
-        target_url = "https://itviec.com/it-jobs" 
-        links = list(page_proc.generate_page_urls(target_url))
-        
-        results = []
-        print(f"\n[START] Bắt đầu xử lý {len(links)} công việc...")
-
+        # 3. Chuẩn bị file lưu trữ
         current_dir = os.path.dirname(os.path.abspath(__file__))
         file_path = os.path.join(current_dir, "itviec_final.json")
         
-        for link in links:
+        # 4. KHỞI TẠO KAFKA PRODUCER
+        producer = None
+        try:
+            producer = KafkaProducer(
+                bootstrap_servers=KAFKA_BOOTSTRAP_SERVERS,
+                value_serializer=lambda v: json.dumps(v, ensure_ascii=False).encode('utf-8')
+            )
+            print(f"[KAFKA] Kết nối thành công tới: {KAFKA_BOOTSTRAP_SERVERS}")
+        except Exception as e:
+            print(f"[WARN] Không thể kết nối Kafka ({e}). Hệ thống sẽ CHỈ ghi file JSON.")
+
+        # 5. Bắt đầu lấy link
+        target_url = "https://itviec.com/it-jobs" 
+        links = list(page_proc.generate_page_urls(target_url))
+        total_links = len(links)
+        
+        print(f"\n[START] Bắt đầu xử lý {total_links} công việc...")
+        
+        # 6. VÒNG LẶP CHÍNH (CÀO + GHI FILE + BẮN KAFKA)
+        for i, link in enumerate(links):
+            # A. Cào dữ liệu
             data = job_proc.process_job(link)
-            if data: 
-                results.append(data)
-                # Lưu file ngay lập tức (Cuốn chiếu)
-                with open(file_path, "w", encoding="utf-8") as f:
-                    json.dump(results, f, ensure_ascii=False, indent=4)
             
+            if data: 
+                # Thêm Metadata (Thời gian cào, Nguồn)
+                data['crawled_at'] = time.strftime('%Y-%m-%d %H:%M:%S')
+                data['source'] = 'itviec'
+                
+                # B. Ghi vào List tổng & Lưu file ngay lập tức (Backup)
+                results.append(data)
+                try:
+                    with open(file_path, "w", encoding="utf-8") as f:
+                        json.dump(results, f, ensure_ascii=False, indent=4)
+                except Exception as e:
+                    print(f"   [ERROR FILE] Lỗi ghi file: {e}")
+
+                # C. Bắn sang Kafka (Streaming)
+                if producer:
+                    try:
+                        producer.send(KAFKA_TOPIC, data)
+                        print(f"   [JOB {i+1}/{total_links}] OK -> File & Kafka Sent: '{data.get('job_title')}'")
+                    except Exception as e:
+                        print(f"   [ERROR KAFKA] Lỗi bắn tin: {e}")
+                else:
+                    print(f"   [JOB {i+1}/{total_links}] OK -> File Saved: '{data.get('job_title')}'")
+            
+            else:
+                print(f"   [SKIP] Job {i+1} không lấy được dữ liệu.")
+
             # Nghỉ ngẫu nhiên để giống người thật
             time.sleep(random.uniform(2, 4))
             
-        print(f"\n[DONE] Hoàn thành! Kiểm tra file 'itviec_final.json'")
+        # 7. Kết thúc: Đẩy nốt dữ liệu Kafka còn tồn đọng
+        if producer:
+            producer.flush()
+            producer.close()
+            
+        print(f"\n[DONE] Hoàn thành! Kiểm tra file '{file_path}'")
             
     finally:
         bot.close()

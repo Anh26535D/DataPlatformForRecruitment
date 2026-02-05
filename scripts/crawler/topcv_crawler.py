@@ -7,9 +7,16 @@ import time
 import json
 import random
 import os
+from kafka import KafkaProducer
 
 # --- Cấu hình hệ thống ---
-USD_TO_VND = 25450
+# --- CẤU HÌNH KAFKA ---
+# Nếu chạy code này từ MÁY THẬT (Windows/Mac) kết nối vào Docker: dùng 'localhost:29092'
+# Nếu chạy code này từ bên TRONG Docker container: dùng 'kafka:9092'
+KAFKA_BOOTSTRAP_SERVERS = ['localhost:29092'] 
+KAFKA_TOPIC = 'recruitment_data'
+
+USD_TO_VND = 25900
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36"
 }
@@ -282,42 +289,68 @@ if __name__ == "__main__":
     
     page_worker = PageProcessor()
     job_worker = JobProcessor()
+    
+    # List này dùng để tích lũy dữ liệu ghi ra file JSON
     final_data = []
 
-    print("=== BẮT ĐẦU HỆ THỐNG CRAWLER ĐA TEMPLATE (GHI FILE LIÊN TỤC) ===")
-    
-    # 1. Thu thập link
-    # Lưu ý: Nếu recursive=True và max_pages lớn, bước này sẽ chạy hơi lâu trước khi vào vòng lặp xử lý
+    print(f"=== BẮT ĐẦU CRAWLER [MODE: FILE + KAFKA] ===")
+
+    # 1. KHỞI TẠO KAFKA PRODUCER
+    producer = None
+    try:
+        producer = KafkaProducer(
+            bootstrap_servers=KAFKA_BOOTSTRAP_SERVERS,
+            value_serializer=lambda v: json.dumps(v, ensure_ascii=False).encode('utf-8')
+        )
+        print(f"[KAFKA] Kết nối thành công tới: {KAFKA_BOOTSTRAP_SERVERS}")
+    except Exception as e:
+        print(f"[WARN] Không thể kết nối Kafka ({e}). Hệ thống sẽ CHỈ ghi file JSON.")
+
+    # 2. CHUẨN BỊ FILE
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    file_path = os.path.join(current_dir, "topcv_data.json")
+
+    # 3. THU THẬP LINK
     target_links = list(page_worker.generate_page_urls(START_URL, recursive=True, max_pages=200))
     total_links = len(target_links)
     print(f"\n[!] Đã thu thập {total_links} link. Bắt đầu xử lý...\n")
 
-    # Thiết lập đường dẫn file tuyệt đối để tránh lỗi khi chạy bằng tool/IDE khác
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    file_path = os.path.join(current_dir, "topcv_data.json")
-
-    # 2. Xử lý từng link
+    # 4. XỬ LÝ TỪNG LINK
     for i, link in enumerate(target_links):
-        # Nghỉ ngẫu nhiên trước khi request để tránh lỗi 429
         random_wait = random.uniform(2, 4)
-        
-        # Gọi hàm xử lý
         result = job_worker.process_job(link, pause_between_jobs=random_wait)
         
         if result:
-            final_data.append(result)
+            # Thêm metadata
+            result['crawled_at'] = time.strftime('%Y-%m-%d %H:%M:%S')
+            result['source'] = 'topcv'
 
-            # --- LOGIC MỚI: GHI FILE NGAY LẬP TỨC ---
-            # Mỗi khi có kết quả mới, ghi đè lại toàn bộ list vào file JSON
+            # === TÁC VỤ 1: GHI FILE JSON (LƯU TRỮ) ===
+            final_data.append(result)
             try:
-                print(f"   [SAVING] Đã xong job {i + 1}/{total_links}. Đang ghi ngay vào đĩa...")
                 with open(file_path, "w", encoding="utf-8") as f:
                     json.dump(final_data, f, ensure_ascii=False, indent=4)
             except Exception as e:
-                print(f"   [ERROR] Không thể ghi file: {e}")
+                print(f"   [ERROR FILE] Không thể ghi file: {e}")
+
+            # === TÁC VỤ 2: BẮN KAFKA (STREAMING) ===
+            if producer:
+                try:
+                    producer.send(KAFKA_TOPIC, result)
+                    print(f"   [JOB {i+1}/{total_links}] OK -> File & Kafka Sent: '{result.get('job_title')}'")
+                except Exception as e:
+                    print(f"   [ERROR KAFKA] Lỗi bắn tin: {e}")
+            else:
+                print(f"   [JOB {i+1}/{total_links}] OK -> File Saved: '{result.get('job_title')}'")
 
         else:
-            print(f"   [SKIP] Job {i + 1} bị lỗi hoặc không lấy được dữ liệu.")
+            print(f"   [SKIP] Job {i + 1} không lấy được dữ liệu.")
 
-    print(f"\n=== HOÀN THÀNH TẤT CẢ ===")
-    print(f"Tổng cộng đã lưu {len(final_data)} bản ghi vào file '{file_path}'")
+    # 5. KẾT THÚC
+    if producer:
+        producer.flush()
+        producer.close()
+    
+    print(f"\n=== HOÀN THÀNH ===")
+    print(f"File lưu tại: {file_path}")
+    print(f"Tổng số bản ghi: {len(final_data)}")
