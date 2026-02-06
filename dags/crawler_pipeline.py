@@ -2,6 +2,11 @@ from airflow import DAG
 from airflow.operators.bash import BashOperator
 from datetime import datetime, timedelta
 import os
+import sys
+
+# Add parent dir to sys.path to resolve utils import if needed, 
+# though Airflow adds DAGs folder to path automatically.
+from utils.time_parser import parse_time_string
 
 # Define default arguments for the DAG
 default_args = {
@@ -19,7 +24,7 @@ with DAG(
     'recruitment_crawler_pipeline',
     default_args=default_args,
     description='Pipeline to crawl recruitment data from ITviec and TopCV',
-    schedule_interval='@daily',
+    schedule_interval=parse_time_string('2m'),
     catchup=False,
     tags=['crawler', 'recruitment'],
 ) as dag:
