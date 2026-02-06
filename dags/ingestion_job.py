@@ -7,11 +7,14 @@ import boto3
 import io
 import pandas as pd
 
+import os
+from utils.time_parser import parse_time_string
+
 KAFKA_BOOTSTRAP_SERVERS = ['kafka:9092']
 KAFKA_TOPIC = 'recruitment_data'
 MINIO_ENDPOINT = "http://minio:9000"
-MINIO_ACCESS_KEY = "minioadmin"
-MINIO_SECRET_KEY = "minioadmin"
+MINIO_ACCESS_KEY = os.getenv("MINIO_ROOT_USER", "minio_admin")
+MINIO_SECRET_KEY = os.getenv("MINIO_ROOT_PASSWORD", "minio_admin")
 BUCKET_NAME = "bronze-layer"
 
 default_args = {
@@ -69,7 +72,7 @@ def consume_and_upload_to_minio(**kwargs):
 
 with DAG('ingestion_job',
          default_args=default_args,
-         schedule_interval='@daily',
+         schedule_interval=parse_time_string('3m'),
          catchup=False) as dag:
 
     t2 = PythonOperator(
