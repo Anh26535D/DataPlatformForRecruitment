@@ -6,11 +6,17 @@ import pandas as pd
 from sqlalchemy import create_engine
 import io
 
+import os
+from utils.time_parser import parse_time_string
+
 MINIO_ENDPOINT = "http://minio:9000"
-MINIO_ACCESS_KEY = "minioadmin"
-MINIO_SECRET_KEY = "minioadmin"
+MINIO_ACCESS_KEY = os.getenv("MINIO_ROOT_USER", "minio_admin")
+MINIO_SECRET_KEY = os.getenv("MINIO_ROOT_PASSWORD", "minio_admin")
 BUCKET_NAME = "bronze-layer"
-POSTGRES_CONN = "postgresql+psycopg2://airflow:airflow@postgres:5432/airflow"
+POSTGRES_USER = os.getenv("POSTGRES_USER", "postgres_admin")
+POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "postgres_admin")
+POSTGRES_DB = os.getenv("POSTGRES_DB", "recruitment_pro_db")
+POSTGRES_CONN = f"postgresql+psycopg2://{POSTGRES_USER}:{POSTGRES_PASSWORD}@postgres:5432/{POSTGRES_DB}"
 
 default_args = {
     'owner': 'airflow',
@@ -51,7 +57,7 @@ def list_latest_file_and_load(**kwargs):
 
 with DAG('etl_job',
          default_args=default_args,
-         schedule_interval='@daily',
+         schedule_interval=parse_time_string('5m'),
          catchup=False) as dag:
 
     t3 = PythonOperator(

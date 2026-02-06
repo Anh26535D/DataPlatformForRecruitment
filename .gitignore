@@ -3,6 +3,11 @@ data/
 logs/
 plugins/
 tmp/
+itviec_user_profile/
+itviec_final.json
+topcv_data.json
+*.json
+*.csv
 
 # Python
 __pycache__/
@@ -11,6 +16,7 @@ __pycache__/
 *.env
 venv/
 .venv/
+.env
 
 # IDEs
 .idea/
@@ -19,3 +25,7 @@ venv/
 # OS
 .DS_Store
 Thumbs.db
+
+# Crawler specific
+scripts/crawler/itviec_user_profile/
+scripts/crawler/__pycache__/
