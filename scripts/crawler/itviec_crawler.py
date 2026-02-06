@@ -38,16 +38,18 @@ IS_AUTOMATED = os.environ.get('CRAWLER_AUTOMATED', 'false').lower() == 'true'
 class ITViecCrawlerSystem:
     def __init__(self):
         print("[SYSTEM] Khởi tạo Chrome...")
+        self.selenium_remote_url = os.environ.get('SELENIUM_REMOTE_URL')
+        
         options = uc.ChromeOptions()
         if IS_AUTOMATED:
             print("[SYSTEM] Running in AUTOMATED mode (Headless)")
             options.add_argument('--headless')
         # options.add_argument('--headless') # Tuyệt đối KHÔNG bật headless khi cần login thủ công
         
-        if IS_AUTOMATED and not os.environ.get('SELENIUM_REMOTE_URL'):
-            print("[SYSTEM] Running in AUTOMATED mode (Headless)")
-            options.add_argument('--headless')
-        
+        # Check again if we need headless due to missing remote URL in automated mode
+        if IS_AUTOMATED and not self.selenium_remote_url:
+             options.add_argument('--headless') # Redundant but safe
+
         # --- SỬA ĐỔI Ở ĐÂY ---
         # 1. Lấy đường dẫn tuyệt đối của thư mục chứa file code này
         current_script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -62,11 +64,11 @@ class ITViecCrawlerSystem:
         else:
             print(f"[SYSTEM] Sử dụng profile đã có tại: {profile_path}")
 
-        options.add_argument(f"--user-data-dir={profile_path}")
+        if not self.selenium_remote_url:
+             # Only use local profile if NOT running remotely
+             options.add_argument(f"--user-data-dir={profile_path}")
         
         # --- REMOTE DRIVER (DOCKER) vs LOCAL DRIVER ---
-        self.selenium_remote_url = os.environ.get('SELENIUM_REMOTE_URL')
-
         if self.selenium_remote_url:
             print(f"[SYSTEM] Detected Remote WebDriver URL: {self.selenium_remote_url}")
             print(f"[SYSTEM] Initializing Remote Chrome...")
