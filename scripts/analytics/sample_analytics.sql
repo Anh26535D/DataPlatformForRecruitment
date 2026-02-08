@@ -1,32 +1,35 @@
+
 -- Template for Member D: Analytics Queries
--- Use this file to test queries against the "random_recruitment_data" table (populated by ETL job)
+-- Use this file to test queries against the "job_postings" table (populated by ETL job)
 
--- Query 1: Average Income by Age Group (Mock Data Analysis)
+-- Query 1: Average Salary by Years of Experience
+-- Calculates the average of (min + max) salary for each experience level
 SELECT 
-    CASE 
-        WHEN age < 25 THEN 'Under 25'
-        WHEN age BETWEEN 25 AND 35 THEN '25-35'
-        WHEN age BETWEEN 36 AND 50 THEN '36-50'
-        ELSE 'Over 50'
-    END as age_group,
-    ROUND(AVG(income), 2) as avg_income,
-    COUNT(*) as total_candidates
-FROM random_recruitment_data
+    experience_years_min,
+    ROUND(AVG((salary_min + salary_max) / 2), 0) as avg_salary,
+    COUNT(*) as job_count
+FROM job_postings
+WHERE salary_min IS NOT NULL AND salary_max IS NOT NULL
 GROUP BY 1
-ORDER BY avg_income DESC;
+ORDER BY experience_years_min;
 
--- Query 2: Daily Volume Trend
+-- Query 2: Job Volume by Location
+-- Note: locations might be comma separated, this is a simple group by generic location string
 SELECT 
-    DATE(timestamp) as recruitment_date,
-    COUNT(*) as total_records,
-    MIN(income) as min_income,
-    MAX(income) as max_income
-FROM random_recruitment_data
+    locations,
+    COUNT(*) as total_jobs
+FROM job_postings
 GROUP BY 1
-ORDER BY 1 DESC;
+ORDER BY total_jobs DESC;
 
--- Query 3: High Earners (> 50,000)
-SELECT * 
-FROM random_recruitment_data
-WHERE income > 50000
+-- Query 3: High Paying Jobs (> 50,000,000 VND)
+SELECT 
+    job_title,
+    company_name,
+    salary_min,
+    salary_max,
+    locations
+FROM job_postings
+WHERE salary_max > 50000000
+ORDER BY salary_max DESC
 LIMIT 10;
