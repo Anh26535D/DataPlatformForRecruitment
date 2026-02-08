@@ -15,7 +15,7 @@ MINIO_SECRET_KEY = os.getenv("MINIO_ROOT_PASSWORD", "minio_admin")
 BUCKET_NAME = "bronze-layer"
 POSTGRES_USER = os.getenv("POSTGRES_USER", "postgres_admin")
 POSTGRES_PASSWORD = os.getenv("POSTGRES_PASSWORD", "postgres_admin")
-POSTGRES_DB = os.getenv("POSTGRES_DB", "recruitment_pro_db")
+POSTGRES_DB = os.getenv("POSTGRES_DB", "recruitment_dw")
 POSTGRES_CONN = f"postgresql+psycopg2://{POSTGRES_USER}:{POSTGRES_PASSWORD}@postgres:5432/{POSTGRES_DB}"
 
 default_args = {
@@ -48,10 +48,24 @@ def list_latest_file_and_load(**kwargs):
     obj = s3.get_object(Bucket=BUCKET_NAME, Key=latest_file)
     df = pd.read_csv(obj['Body'])
     print(f"Read {len(df)} rows from {latest_file}.")
+
+    # Rename columns to match new schema
+    df.rename(columns={
+        'job_title': 'job_title', 
+        'company': 'company_name',
+        'salary_min': 'salary_min',
+        'salary_max': 'salary_max',
+        'yrs_of_exp_min': 'experience_years_min',
+        'job_city': 'locations',
+        'requirements_full': 'job_requirements',
+        'url': 'source_url',
+        'crawled_at': 'crawled_at',
+        'source': 'platform_source'
+    }, inplace=True)
     
     # Write to Postgres
     engine = create_engine(POSTGRES_CONN)
-    table_name = "random_recruitment_data"
+    table_name = "job_postings"
     df.to_sql(table_name, engine, if_exists='append', index=False)
     print(f"Loaded data into Postgres table: {table_name}")
 

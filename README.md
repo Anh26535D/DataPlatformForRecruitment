@@ -28,7 +28,7 @@ This project implements a Lambda/Kappa architecture to analyze IT recruitment ma
 The pipeline is orchestrated via Airflow DAGs:
 1.  **`recruitment_crawler_pipeline`**: Crawls data from ITViec and TopCV and pushes to Kafka (`recruitment_data` topic).
 2.  **`ingestion_job`**: Consumes from Kafka and dumps to MinIO (`bronze-layer` bucket).
-3.  **`etl_job`**: Loads the latest file from MinIO into PostgreSQL (`random_recruitment_data` table).
+3.  **`etl_job`**: Loads the latest file from MinIO into PostgreSQL (`job_postings` table).
 
 **To Run:**
 1.  Enable and Trigger `recruitment_crawler_pipeline`. Wait for success.
@@ -38,7 +38,7 @@ The pipeline is orchestrated via Airflow DAGs:
 **Verify:**
 ```bash
 # Check rows in Postgres
-docker exec airflow-postgres psql -U postgres_admin -d recruitment_pro_db -c "SELECT count(*) FROM random_recruitment_data"
+docker exec airflow-postgres psql -U postgres_admin -d recruitment_dw -c "SELECT count(*) FROM job_postings"
 ```
 
 ## Structure
@@ -88,6 +88,7 @@ If your script requires new Python libraries:
 | **Kafka UI** | Message Inspector | [http://localhost:8085](http://localhost:8085) | *(No Auth)* |
 | **MinIO** | Data Lake | [http://localhost:9001](http://localhost:9001) | `minio_admin` / `minio_admin` |
 | **Chrome VNC**| Visual Debugger | [http://localhost:7900](http://localhost:7900) | `secret` (if asked) |
+| **Superset** | Visualization | [http://localhost:8088](http://localhost:8088) | `superset_admin` / `superset_admin` |
 
 ### 🛠️ 2. Debugging Guide
 
@@ -127,7 +128,7 @@ Instead of using raw SQL CLI, we recommend using **DBeaver** for a better experi
 *   **Database Type**: PostgreSQL
 *   **Host**: `localhost`
 *   **Port**: `5432`
-*   **Database**: `recruitment_pro_db`
+*   **Database**: `recruitment_dw`
 *   **Username**: `postgres_admin`
 *   **Password**: `postgres_admin`
 
@@ -149,3 +150,57 @@ If you encounter `FATAL: invalid value for parameter "TimeZone": "Asia/Saigon"`,
     -Duser.timezone=Asia/Ho_Chi_Minh
     ```
 5.  Restart DBeaver.
+    -Duser.timezone=Asia/Ho_Chi_Minh
+    ```
+5.  Restart DBeaver.
+
+## 📊 3. Visualization Guide (Apache Superset)
+Superset is used to visualize the recruitment data.
+
+### A. Initial Setup (First Time Only)
+
+#### 1. Generate a Secret Key (Security)
+Superset requires a strong `SUPERSET_SECRET_KEY` for session management.
+1.  Run the following command to generate a random key:
+    ```bash
+    openssl rand -base64 42
+    ```
+2.  Open `.env` and update `SUPERSET_SECRET_KEY` with the output.
+
+#### 2. Database Initialization
+This project provides two methods to initialize the Superset database:
+1.  **Automatic Python Script**: The `superset-init` container runs `scripts/init_superset_db.py` on every startup, creating the database if it doesn't exist.
+2.  **SQL Init Script (Optional)**: If you prefer initializing via Postgres directly or want to create a dedicated user, you can use `scripts/init_superset.sql`.
+    *   Mount it in `docker-compose.yml` under `postgres` volumes:
+        ```yaml
+        - ./scripts/init_superset.sql:/docker-entrypoint-initdb.d/init_superset.sql
+        ```
+    *   *Note: This only runs if the Postgres volume is empty (new installation).*
+    *   *Bonus*: This script now also pre-loads sample data from TopCV into `job_postings` table for immediate visualization testing.
+
+#### 3. Admin Account
+When you run `docker-compose up`, the `superset-init` container automatically creates an admin user:
+*   **Username**: `superset_admin`
+*   **Password**: `superset_admin` (or as configured in `.env`)
+
+
+
+### B. Connecting to Recruitment Data
+1.  Login to Superset at [http://localhost:8088](http://localhost:8088).
+2.  Go to **Settings** (top right) -> **Database Connections**.
+3.  Click **+ Database**.
+4.  Select **PostgreSQL**.
+5.  Enter the connection details:
+    *   **Host**: `postgres`
+    *   **Port**: `5432`
+    *   **Database Name**: `recruitment_dw`
+    *   **Username**: `postgres_admin`
+    *   **Password**: `postgres_admin`
+    *   **Display Name**: `Recruitment Data Warehouse`
+6.  Click **Connect** -> **Finish**.
+
+### C. Creating Charts
+1.  Go to **Datasets** -> **+ Dataset**.
+2.  Select `Recruitment Data Warehouse` -> Schema `public` -> Table `job_postings` (or your fact table).
+3.  Click **Create Dataset and Create Chart**.
+4.  Start visualizing!
