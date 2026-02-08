@@ -7,14 +7,31 @@ import time
 import json
 import random
 import os
+import hashlib 
+import redis
 from kafka import KafkaProducer
 
-# --- Cấu hình hệ thống ---
-# --- CẤU HÌNH KAFKA ---
-# Detect if running in Docker container
+# --- 1. DETECT MÔI TRƯỜNG (Docker hay Local?) ---
+# Kiểm tra file .dockerenv hoặc biến môi trường để biết code đang chạy ở đâu
 IS_DOCKER = os.environ.get('AM_I_IN_A_DOCKER_CONTAINER', False) or os.path.exists('/.dockerenv')
-KAFKA_BOOTSTRAP_SERVERS = [os.environ.get('KAFKA_BOOTSTRAP_SERVERS', 'kafka:9092' if IS_DOCKER else 'localhost:29092')] 
+
+print(f"--> [SYSTEM] Detect Running in Docker: {IS_DOCKER}")
+
+# --- 2. CẤU HÌNH KAFKA ---
+# Trong Docker thì gọi service 'kafka', ngoài thì gọi 'localhost'
+KAFKA_BOOTSTRAP_SERVERS = [os.environ.get('KAFKA_BOOTSTRAP_SERVERS', 'kafka:9092' if IS_DOCKER else 'localhost:9092')] 
 KAFKA_TOPIC = 'recruitment_data'
+
+# --- 3. CẤU HÌNH REDIS ---
+# Logic tự động:
+# - Nếu trong Docker: Host mặc định là 'redis' (tên service trong file docker-compose)
+# - Nếu ở ngoài: Host mặc định là 'localhost'
+DEFAULT_REDIS_HOST = 'redis' if IS_DOCKER else 'localhost'
+
+REDIS_HOST = os.getenv("REDIS_HOST", DEFAULT_REDIS_HOST)
+REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
+REDIS_DB = int(os.getenv("REDIS_DB", 0))
+REDIS_TTL = 30 * 24 * 60 * 60  # 30 ngày (tính bằng giây)
 
 USD_TO_VND = 25900
 HEADERS = {
@@ -205,6 +222,10 @@ class _NormalJobProcessor(JobProcessor):
             "a.company"
         ])
 
+        deadline = get_text_safe(soup,[
+            ".job-detail__info--deadline-date"
+        ])
+
         # 3. Tìm các khối thông tin (Lương, Địa điểm, Kinh nghiệm)
         # TopCV mới thường để trong class: .job-detail__info--section-content-value
         # Hoặc các thẻ li trong cụm thông tin chung
@@ -237,6 +258,7 @@ class _NormalJobProcessor(JobProcessor):
             "yrs_of_exp_min": xp_min,
             "job_city": city_tag.get_text(strip=True) if city_tag else "N/A",
             "requirements_full": full_requirement_text,
+            "dead_line": deadline,
             "url": url
         }
 
@@ -293,18 +315,28 @@ if __name__ == "__main__":
     # List này dùng để tích lũy dữ liệu ghi ra file JSON
     final_data = []
 
-    print(f"=== BẮT ĐẦU CRAWLER [MODE: FILE + KAFKA] ===")
+    print(f"=== BẮT ĐẦU CRAWLER [MODE: FILE + KAFKA + REDIS DEDUP] ===")
 
     # 1. KHỞI TẠO KAFKA PRODUCER
     producer = None
     try:
         producer = KafkaProducer(
-            bootstrap_servers=KAFKA_BOOTSTRAP_SERVERS,
+            bootstrap_servers=os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092"),
             value_serializer=lambda v: json.dumps(v, ensure_ascii=False).encode('utf-8')
         )
-        print(f"[KAFKA] Kết nối thành công tới: {KAFKA_BOOTSTRAP_SERVERS}")
+        print(f"[KAFKA] Kết nối thành công.")
     except Exception as e:
         print(f"[WARN] Không thể kết nối Kafka ({e}). Hệ thống sẽ CHỈ ghi file JSON.")
+
+    # 1.1. KHỞI TẠO REDIS CLIENT (MỚI)
+    redis_client = None
+    try:
+        redis_client = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=REDIS_DB, decode_responses=True)
+        # Test kết nối
+        redis_client.ping()
+        print(f"[REDIS] Kết nối thành công tới {REDIS_HOST}:{REDIS_PORT}")
+    except Exception as e:
+        print(f"[WARN] Không thể kết nối Redis ({e}). Chế độ lọc trùng sẽ bị VÔ HIỆU HÓA.")
 
     # 2. CHUẨN BỊ FILE
     current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -317,6 +349,24 @@ if __name__ == "__main__":
 
     # 4. XỬ LÝ TỪNG LINK
     for i, link in enumerate(target_links):
+        
+        # --- LOGIC REDIS CHECK (MỚI) ---
+        should_crawl = True
+        link_hash = hashlib.md5(link.encode('utf-8')).hexdigest() # Tạo mã hash MD5 từ URL
+        redis_key = f"crawled_job:{link_hash}" # Prefix để dễ quản lý key
+
+        if redis_client:
+            try:
+                if redis_client.exists(redis_key):
+                    print(f"   [SKIP - REDIS] Job {i+1} đã tồn tại (Hash: {link_hash[:8]}...)")
+                    should_crawl = False # Đánh dấu là không cào nữa
+            except Exception as e:
+                print(f"   [ERROR REDIS CHECK] {e}")
+
+        if not should_crawl:
+            continue # Bỏ qua vòng lặp hiện tại, sang link tiếp theo
+        # -------------------------------
+
         random_wait = random.uniform(2, 4)
         result = job_worker.process_job(link, pause_between_jobs=random_wait)
         
@@ -336,15 +386,25 @@ if __name__ == "__main__":
             # === TÁC VỤ 2: BẮN KAFKA (STREAMING) ===
             if producer:
                 try:
-                    producer.send(KAFKA_TOPIC, result)
+                    producer.send(KAFKA_TOPIC, result) # Thay KAFKA_TOPIC bằng tên topic của bạn
                     print(f"   [JOB {i+1}/{total_links}] OK -> File & Kafka Sent: '{result.get('job_title')}'")
                 except Exception as e:
                     print(f"   [ERROR KAFKA] Lỗi bắn tin: {e}")
             else:
                 print(f"   [JOB {i+1}/{total_links}] OK -> File Saved: '{result.get('job_title')}'")
 
+            # === TÁC VỤ 3: LƯU VÀO REDIS (MỚI) ===
+            # Chỉ lưu khi đã cào thành công để lần sau không cào lại
+            if redis_client:
+                try:
+                    # Set key với value là URL gốc (để debug nếu cần) và TTL 30 ngày
+                    redis_client.set(redis_key, link, ex=REDIS_TTL)
+                    # print(f"   [REDIS SAVED] Đã lưu cache 30 ngày.")
+                except Exception as e:
+                    print(f"   [ERROR REDIS SET] {e}")
+
         else:
-            print(f"   [SKIP] Job {i + 1} không lấy được dữ liệu.")
+            print(f"   [SKIP] Job {i + 1} không lấy được dữ liệu (Lỗi Crawler).")
 
     # 5. KẾT THÚC
     if producer:
@@ -353,4 +413,4 @@ if __name__ == "__main__":
     
     print(f"\n=== HOÀN THÀNH ===")
     print(f"File lưu tại: {file_path}")
-    print(f"Tổng số bản ghi: {len(final_data)}")
+    print(f"Tổng số bản ghi mới: {len(final_data)}")

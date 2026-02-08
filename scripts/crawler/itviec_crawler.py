@@ -15,6 +15,8 @@ from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
+import hashlib
+import redis  
 from kafka import KafkaProducer
 
 # Hướng dẫn để bắt đầu chạy chương trình
@@ -23,13 +25,27 @@ from kafka import KafkaProducer
 # Sau đó bạn nhấn Enter để bắt đầu cào dữ liệu
 
 # --- Cấu hình hệ thống ---
-# --- CẤU HÌNH KAFKA ---
-# --- CẤU HÌNH KAFKA ---
-# Detect if running in Docker container (common convention or check env)
+# --- 1. DETECT MÔI TRƯỜNG (Docker hay Local?) ---
+# Kiểm tra file .dockerenv hoặc biến môi trường để biết code đang chạy ở đâu
 IS_DOCKER = os.environ.get('AM_I_IN_A_DOCKER_CONTAINER', False) or os.path.exists('/.dockerenv')
-# Manual override via env var
-KAFKA_BOOTSTRAP_SERVERS = [os.environ.get('KAFKA_BOOTSTRAP_SERVERS', 'kafka:9092' if IS_DOCKER else 'localhost:29092')]
+
+print(f"--> [SYSTEM] Detect Running in Docker: {IS_DOCKER}")
+
+# --- 2. CẤU HÌNH KAFKA ---
+# Trong Docker thì gọi service 'kafka', ngoài thì gọi 'localhost'
+KAFKA_BOOTSTRAP_SERVERS = [os.environ.get('KAFKA_BOOTSTRAP_SERVERS', 'kafka:9092' if IS_DOCKER else 'localhost:9092')] 
 KAFKA_TOPIC = 'recruitment_data'
+
+# --- 3. CẤU HÌNH REDIS ---
+# Logic tự động:
+# - Nếu trong Docker: Host mặc định là 'redis' (tên service trong file docker-compose)
+# - Nếu ở ngoài: Host mặc định là 'localhost'
+DEFAULT_REDIS_HOST = 'redis' if IS_DOCKER else 'localhost'
+
+REDIS_HOST = os.getenv("REDIS_HOST", DEFAULT_REDIS_HOST)
+REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
+REDIS_DB = int(os.getenv("REDIS_DB", 0))
+REDIS_TTL = 30 * 24 * 60 * 60  # 30 ngày (tính bằng giây)
 
 # Detect Pipeline/Automated Mode
 IS_AUTOMATED = os.environ.get('CRAWLER_AUTOMATED', 'false').lower() == 'true'
@@ -103,7 +119,8 @@ class ITViecCrawlerSystem:
 
             options.add_argument(f"--user-data-dir={profile_path}")
             
-            self.driver = uc.Chrome(options=options, use_subprocess=True)
+            # Thêm tham số version_main=144 để nó tải đúng driver cho Chrome 144
+            self.driver = uc.Chrome(options=options, use_subprocess=True, version_main=144)
         
         self.wait = WebDriverWait(self.driver, 20)
 
@@ -425,7 +442,7 @@ if __name__ == "__main__":
     results = [] 
     
     try:
-        # 1. BƯỚC QUAN TRỌNG: Mở trang và chờ lệnh Enter (Login thủ công nếu cần)
+        # 1. BƯỚC QUAN TRỌNG: Mở trang và chờ lệnh Enter
         bot.wait_for_user_login()
         
         # 2. Khởi tạo worker
@@ -447,6 +464,15 @@ if __name__ == "__main__":
         except Exception as e:
             print(f"[WARN] Không thể kết nối Kafka ({e}). Hệ thống sẽ CHỈ ghi file JSON.")
 
+        # 4.1. KHỞI TẠO REDIS CLIENT (MỚI)
+        redis_client = None
+        try:
+            redis_client = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=REDIS_DB, decode_responses=True)
+            redis_client.ping() # Test connection
+            print(f"[REDIS] Kết nối thành công tới {REDIS_HOST}:{REDIS_PORT}")
+        except Exception as e:
+            print(f"[WARN] Không thể kết nối Redis ({e}). Chế độ lọc trùng sẽ bị VÔ HIỆU HÓA.")
+
         # 5. Bắt đầu lấy link
         target_url = "https://itviec.com/it-jobs" 
         links = list(page_proc.generate_page_urls(target_url))
@@ -454,8 +480,26 @@ if __name__ == "__main__":
         
         print(f"\n[START] Bắt đầu xử lý {total_links} công việc...")
         
-        # 6. VÒNG LẶP CHÍNH (CÀO + GHI FILE + BẮN KAFKA)
+        # 6. VÒNG LẶP CHÍNH (CHECK REDIS + CÀO + GHI FILE + BẮN KAFKA)
         for i, link in enumerate(links):
+            
+            # --- LOGIC REDIS CHECK (MỚI) ---
+            should_crawl = True
+            link_hash = hashlib.md5(link.encode('utf-8')).hexdigest()
+            redis_key = f"crawled_itviec:{link_hash}" # Prefix riêng cho itviec
+
+            if redis_client:
+                try:
+                    if redis_client.exists(redis_key):
+                        print(f"   [SKIP - REDIS] Job {i+1} đã tồn tại (Hash: {link_hash[:8]}...)")
+                        should_crawl = False
+                except Exception as e:
+                    print(f"   [ERROR REDIS CHECK] {e}")
+
+            if not should_crawl:
+                continue # Bỏ qua job này
+            # -------------------------------
+
             # A. Cào dữ liệu
             data = job_proc.process_job(link)
             
@@ -481,6 +525,13 @@ if __name__ == "__main__":
                         print(f"   [ERROR KAFKA] Lỗi bắn tin: {e}")
                 else:
                     print(f"   [JOB {i+1}/{total_links}] OK -> File Saved: '{data.get('job_title')}'")
+
+                # D. Lưu vào Redis (MỚI) - Chỉ lưu khi cào thành công
+                if redis_client:
+                    try:
+                        redis_client.set(redis_key, link, ex=REDIS_TTL)
+                    except Exception as e:
+                        print(f"   [ERROR REDIS SET] {e}")
             
             else:
                 print(f"   [SKIP] Job {i+1} không lấy được dữ liệu.")
